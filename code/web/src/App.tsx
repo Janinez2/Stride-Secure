@@ -5,6 +5,7 @@ import { useState, type FormEvent } from "react";
 import {
   connectToArduino,
   disconnectFromArduino,
+  reconnectToArduino,
   sendCommand,
   sendThreshold,
   isBluetoothSupported,
@@ -16,6 +17,7 @@ import "./App.css";
 function App() {
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [hasSelectedDevice, setHasSelectedDevice] = useState(false);
 
   const [deviceName, setDeviceName] = useState("");
 
@@ -46,13 +48,13 @@ function App() {
         },
         () => {
           setConnected(false);
-          setDeviceName("");
           setTelemetry(null);
-          setStatus("Disconnected");
+          setStatus("Device disconnected. Reconnect to continue.");
         }
       );
 
       setDeviceName(name);
+      setHasSelectedDevice(true);
       setConnected(true);
       setStatus("Connected");
     } catch (error) {
@@ -68,11 +70,37 @@ function App() {
     }
   };
 
+  const handleReconnect = async () => {
+    try {
+      setConnecting(true);
+      setStatus("Reconnecting...");
+
+      await reconnectToArduino((data) => {
+        setTelemetry(data);
+        setLastUpdated(new Date().toLocaleTimeString());
+      });
+
+      setConnected(true);
+      setStatus("Connected");
+    } catch (error) {
+      console.error(error);
+      setConnected(false);
+      setStatus(
+        error instanceof Error
+          ? error.message
+          : "Reconnection failed"
+      );
+    } finally {
+      setConnecting(false);
+    }
+  };
+
   // Disconnect from Arduino.
   const handleDisconnect = () => {
     disconnectFromArduino();
 
     setConnected(false);
+    setHasSelectedDevice(false);
     setDeviceName("");
     setTelemetry(null);
     setStatus("Disconnected");
@@ -174,14 +202,20 @@ function App() {
           {!connected ? (
             <button
               className="primary-button"
-              onClick={handleConnect}
+              onClick={
+                hasSelectedDevice ? handleReconnect : handleConnect
+              }
               disabled={
                 connecting || !isBluetoothSupported()
               }
             >
               {connecting
-                ? "Connecting..."
-                : "Find & Connect Device"}
+                ? hasSelectedDevice
+                  ? "Reconnecting..."
+                  : "Connecting..."
+                : hasSelectedDevice
+                  ? "Reconnect"
+                  : "Find & Connect Device"}
             </button>
           ) : (
             <button

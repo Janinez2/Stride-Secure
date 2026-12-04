@@ -1,14 +1,20 @@
 #include <Arduino_LSM6DS3.h>
 #include <ArduinoBLE.h>
+#include <math.h>
 
 // ----------------------------
 // Pin assignments
 // ----------------------------
 const int trigPin = A1;
 const int echoPin = A0;
-const int distPin = A7;
-const int tiltPin = A6;
+#define led1 7
+#define led2 8
+#define led3 9
+#define led4 10
 const int ledPin = LED_BUILTIN;
+#define powerButton 6
+#define volUpButton 5
+#define volDownButton 4
 
 // ----------------------------
 // IMU initializaiton
@@ -61,8 +67,26 @@ unsigned long lastTelemetryTime = 0;
 float distanceSumCm = 0.0;
 unsigned long distanceSampleCount = 0;
 unsigned long distanceOverCount = 0;
-float distancestd = 0;
-float threshold = 40;
+float distanceThreshold = 25;
+float distancestd = 15;
+
+// for volume controls
+int currentVol = 0;
+const int minVol = 0;
+const int maxVol = 4;
+
+struct ButtonState {
+  bool stableState = HIGH;
+  bool lastReading = HIGH;
+  unsigned long lastChange = 0;
+};
+
+ButtonState upButton;
+ButtonState downButton;
+
+const unsigned long debounceTime = 30;
+
+
 
 // ----------------------------
 // Sensor readings
@@ -77,7 +101,7 @@ float proxData(){
   digitalWrite(trigPin, LOW);
 
   // Measure the echo duration.
-  long duration = pulseIn(echoPin, HIGH);
+  long duration = pulseIn(echoPin, HIGH, 25000);
 
   if (duration == 0) {
     Serial.println("No object detected");
@@ -85,15 +109,18 @@ float proxData(){
     // Speed of sound: approximately 0.0343 cm/us.
     float distance = duration * 0.0343 / 2.0;
 
-    if (distance > threshold) {  //anything greater than 40cm makes led flash
+    if (distance > distanceThreshold) {  //anything greater than 40cm makes led flash
       int rate = map((int)distance, 40, 200, 500, 10);  // from range of 40cm-200cm, respectively flash at a rate of 500ms-10ms intervals
       rate = constrain(rate, 10, 500);
 
-      digitalWrite(distPin, LOW);
+      digitalWrite(led1, LOW);
+      digitalWrite(led2, LOW);
       delay(rate);
-      digitalWrite(distPin, HIGH);
+      digitalWrite(led1, HIGH);
+      digitalWrite(led2, HIGH);
       delay(rate);
-      digitalWrite(distPin, LOW);
+      digitalWrite(led1, LOW);
+      digitalWrite(led2, LOW);
     }
 
     Serial.print("Distance: ");
@@ -111,12 +138,7 @@ const char* imuData(){
   }
 
   IMU.readAcceleration(x, y, z);
-  // Serial.print("X = ");
-  // Serial.print(x);
-  // Serial.print(", Y = ");
-  // Serial.print(y);
-  // Serial.print(", Z = ");
-  // Serial.println(z);
+  
 
   const char* status = "Level";
   if (y > plusThreshold) {
@@ -132,9 +154,11 @@ const char* imuData(){
   if (y > plusThreshold || y < minusThreshold ||
       x < minusThreshold || x > plusThreshold) {
     Serial.println(status);
-    digitalWrite(tiltPin, HIGH);
+    digitalWrite(led3, HIGH);
+    digitalWrite(led4, HIGH);
     delay(10);
-    digitalWrite(tiltPin, LOW);
+    digitalWrite(led3, LOW);
+    digitalWrite(led4, LOW);
   }
 
   return status;
@@ -163,8 +187,182 @@ void handleCommand(String command) {
 void setThreshold(String value){
   if (value.length() == 0){ return;}
 
-  threshold = value.toFloat();
+  distanceThreshold = value.toFloat();
 }
+
+bool buttonPressed(int pin, ButtonState &button) {
+  bool reading = digitalRead(pin);
+
+  if (reading != button.lastReading) {
+    button.lastChange = millis();
+    button.lastReading = reading;
+  }
+
+  if (millis() - button.lastChange >= debounceTime) {
+    if (reading != button.stableState) {
+      button.stableState = reading;
+
+      // Trigger once when button is pressed
+      if (button.stableState == LOW) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+void setVolume(){
+
+  if(currentVol == 1){
+    digitalWrite(led1, LOW);
+    delay(2);
+    digitalWrite(led1, HIGH);
+    delay(100);
+    digitalWrite(led1, LOW);
+  }
+  else if(currentVol == 2){
+    digitalWrite(led1, LOW);
+    digitalWrite(led2, LOW);
+    delay(2);
+    digitalWrite(led1, HIGH);
+    digitalWrite(led2, HIGH);
+    delay(100);
+    digitalWrite(led1, LOW);
+    digitalWrite(led2, LOW);
+  }
+  else if(currentVol == 3){
+    digitalWrite(led1, LOW);
+    digitalWrite(led2, LOW);
+    digitalWrite(led3, LOW);
+    delay(2);
+    digitalWrite(led1, HIGH);
+    digitalWrite(led2, HIGH);
+    digitalWrite(led3, HIGH);
+    delay(100);
+    digitalWrite(led1, LOW);
+    digitalWrite(led2, LOW);
+    digitalWrite(led3, LOW);
+  }
+  else if(currentVol == 4){
+    digitalWrite(led1, LOW);
+    digitalWrite(led2, LOW);
+    digitalWrite(led3, LOW);
+    digitalWrite(led4, LOW);
+    delay(2);
+    digitalWrite(led1, HIGH);
+    digitalWrite(led2, HIGH);
+    digitalWrite(led3, HIGH);
+    digitalWrite(led4, HIGH);
+    delay(100);
+    digitalWrite(led1, LOW);
+    digitalWrite(led2, LOW);
+    digitalWrite(led3, LOW);
+    digitalWrite(led4, LOW);
+  }
+  else{
+    digitalWrite(led1, LOW);
+    digitalWrite(led2, LOW);
+    digitalWrite(led3, LOW);
+    digitalWrite(led4, LOW);
+  }
+
+}
+
+//BLE controls
+
+bool bleActive = false;
+bool imuActive = false;
+bool systemActive = false;
+bool serviceConfigured = false;
+
+bool startBLE() {
+  if (!BLE.begin()) {
+    Serial.println("BLE initialization failed!");
+    return false;
+  }
+
+  BLE.setLocalName("Nano 33 IoT");
+  
+
+  if(!serviceConfigured){
+    deviceService.addCharacteristic(commandCharacteristic);
+    deviceService.addCharacteristic(telemetryCharacteristic);
+    deviceService.addCharacteristic(thresholdCharacteristic);
+    
+    
+
+    serviceConfigured = true;
+  }
+   
+  BLE.setAdvertisedService(deviceService);
+  BLE.addService(deviceService);
+  
+
+  telemetryCharacteristic.writeValue(
+    "{\"distance_cm\":-1,\"average_cm\":-1,\"tilt_status\":\"No IMU data\",\"over_count\":0}"
+  );
+
+  BLE.advertise();
+
+  bleActive = true;
+  Serial.println("BLE advertising started");
+
+  return true;
+}
+
+void stopBLE() {
+  BLE.end();
+  bleActive = false;
+
+  Serial.println("BLE stopped");
+}
+
+//system activation and deactivation
+
+bool activateSystem() {
+  Serial.println("Activating Stride-Secure");
+
+  if (!IMU.begin()) {
+    Serial.println("IMU initialization failed");
+    return false;
+  }
+
+  imuActive = true;
+
+  if (!startBLE()) {
+    IMU.end();
+    imuActive = false;
+    return false;
+  }
+
+  systemActive = true;
+  lastTelemetryTime = millis() - 500;
+
+  return true;
+}
+
+void deactivateSystem() {
+  Serial.println("Deactivating Stride-Secure");
+
+  if (bleActive) {
+    stopBLE();
+  }
+
+  if (imuActive) {
+    IMU.end();
+    imuActive = false;
+  }
+
+  digitalWrite(trigPin, LOW);
+  digitalWrite(led1, LOW);
+  digitalWrite(led2, LOW);
+  digitalWrite(led3, LOW);
+  digitalWrite(led4, LOW);
+
+  systemActive = false;
+}
+
 
 // ----------------------------
 // Setup
@@ -174,48 +372,31 @@ void setup() {
 
     pinMode(trigPin, OUTPUT);
     pinMode(echoPin, INPUT);
-    pinMode(distPin, OUTPUT);
-    pinMode(tiltPin, OUTPUT);
+    pinMode(led1, OUTPUT);
+    pinMode(led2, OUTPUT);
+    pinMode(led3, OUTPUT);
+    pinMode(led4, OUTPUT);
     pinMode(ledPin, OUTPUT);
+
+    pinMode(powerButton, INPUT_PULLUP);
+    pinMode(volUpButton, INPUT_PULLUP);
+    pinMode(volDownButton, INPUT_PULLUP);
 
     digitalWrite(ledPin, LOW);
 
-    //initialize IMU
-    if (!IMU.begin()){
-      Serial.println("failed to initialize IMU!");
-      while(1);
-    }
+    // // Register BLE characteristics with service once
+    // deviceService.addCharacteristic(commandCharacteristic);
+    // deviceService.addCharacteristic(telemetryCharacteristic);
+    // deviceService.addCharacteristic(thresholdCharacteristic);
 
-    if (!BLE.begin()) {
-        Serial.println("BLE initialization failed!");
-        while (1);
-    }
+    // Initialize button state tracking
+    upButton.stableState = digitalRead(volUpButton);
+    upButton.lastReading = upButton.stableState;
 
-    BLE.setLocalName("Nano 33 IoT");
-    BLE.setAdvertisedService(deviceService);
+    downButton.stableState = digitalRead(volDownButton);
+    downButton.lastReading = downButton.stableState;
 
-    deviceService.addCharacteristic(
-        commandCharacteristic
-    );
-
-    deviceService.addCharacteristic(
-        telemetryCharacteristic
-    );
-
-    deviceService.addCharacteristic(
-        thresholdCharacteristic
-    );
-
-    BLE.addService(deviceService);
-
-    //initializes telemetry data to be unavailable at first before connecting with device
-    telemetryCharacteristic.writeValue(
-        "{\"distance_cm\":-1,\"average_cm\":-1,\"tilt_status\":\"No IMU data\",\"over_count\":0}"
-    );
-
-    BLE.advertise();
-
-    Serial.println("BLE device is advertising!");
+    Serial.println("Stride-Secure ready");
 }
 
 // ----------------------------
@@ -224,6 +405,22 @@ void setup() {
 
 
 void loop() {
+  bool powerButtonEnabled = (digitalRead(powerButton) == LOW);
+
+  if (powerButtonEnabled && !systemActive) {
+    activateSystem();
+  }
+
+  if (!powerButtonEnabled && systemActive) {
+    deactivateSystem();
+  }
+
+  //system off
+  if(!systemActive) 
+    return;
+
+
+  //BLE processing
   BLE.poll();
 
   // Check for commands from the mobile app
@@ -238,8 +435,34 @@ void loop() {
     setThreshold(value);
   }
 
+  // ----------------------------
+  // Volume / threshold buttons
+  // ----------------------------
+
+  if (buttonPressed(volUpButton, upButton)) {
+    currentVol ++;
+
+    if (currentVol > maxVol){
+      currentVol = maxVol;
+    }
+
+    setVolume();
+  }
+
+  if (buttonPressed(volDownButton, downButton)) {
+    currentVol --;
+
+    if (currentVol < minVol){
+      currentVol = minVol;
+    }
+
+    setVolume();
+  }
+
+  
   // Send sensor data every 500 ms
   if (millis() - lastTelemetryTime >= 500) {
+
     lastTelemetryTime = millis();
 
     const char* tiltStatus = imuData();
@@ -252,33 +475,30 @@ void loop() {
       if (distance > 40.0) {
         distanceOverCount++;
       }
+    }
 
-    //   Serial.print("Average distance: ");
-    //   Serial.print(distanceSumCm / distanceSampleCount);
-    //   Serial.print(" cm | Readings: ");
-    //   Serial.print(distanceSampleCount);
-    //   Serial.print(" | Over 40 cm: ");
-    //   Serial.println(distanceOver40Count);
+    double averageDistanceCm = distanceSampleCount > 0
+      ? distanceSumCm / distanceSampleCount
+      : -1.0;
+
+    char payload[128];
+
+    snprintf(
+      payload,
+      sizeof(payload),
+      "{\"distance_cm\":%.1f,\"average_cm\":%.1f,\"tilt_status\":\"%s\",\"over_count\":%lu}",
+      distance,
+      averageDistanceCm,
+      tiltStatus,
+      distanceOverCount
+    );
+
+    if (bleActive && BLE.connected()) {
+      telemetryCharacteristic.writeValue(payload);
+
+      Serial.print("Transmitting: ");
+      Serial.println(payload);
+    }
   }
 
-  double averageDistanceCm = distanceSampleCount > 0
-    ? distanceSumCm / distanceSampleCount
-    : -1.0;
-
-  char payload[128];
-
-  snprintf(
-    payload,
-    sizeof(payload),
-    "{\"distance_cm\":%.1f,\"average_cm\":%.1f,\"tilt_status\":\"%s\",\"over_count\":%lu}",
-    distance,
-    averageDistanceCm,
-    tiltStatus,
-    distanceOverCount
-  );
-
-    telemetryCharacteristic.writeValue(payload);
-
-    // Serial.println(payload);
-  }
 }
