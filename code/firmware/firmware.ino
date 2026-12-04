@@ -22,6 +22,25 @@ const int ledPin = LED_BUILTIN;
 float x, y, z;
 float plusThreshold = 0.5, minusThreshold = -0.5;   //sin(15 degrees) = 0.2588, sin(30 deg) = 0.5
 
+const float fallTiltThresholdDegrees = 60.0f;
+const float freeFallThresholdG = 0.5f;
+const float impactThresholdG = 2.5f;
+const float rotationThresholdDps = 180.0f;
+const unsigned long fallSequenceWindowMs = 1000;
+const unsigned long rotationWindowMs = 500;
+const unsigned long fallAlertDurationMs = 5000;
+
+bool hasAccelerationSample = false;
+bool freeFallInProgress = false;
+bool highRotationRecently = false;
+bool tiltWarningActive = false;
+float tiltDegrees = -1.0f;
+unsigned long freeFallStartedAt = 0;
+unsigned long highRotationAt = 0;
+unsigned long fallDetectedUntil = 0;
+const char* tiltStatus = "No IMU data";
+bool fallDetected = false;
+
 // ----------------------------
 // BLE UUIDs
 // ----------------------------
@@ -51,7 +70,7 @@ BLEStringCharacteristic commandCharacteristic(
 BLEStringCharacteristic telemetryCharacteristic(
     TELEMETRY_UUID,
     BLENotify,
-    128
+    192
 );
 
 BLEStringCharacteristic thresholdCharacteristic(
@@ -69,6 +88,11 @@ unsigned long distanceSampleCount = 0;
 unsigned long distanceOverCount = 0;
 float distanceThreshold = 25;
 float distancestd = 15;
+float lastDistanceCm = -1.0f;
+unsigned long distanceFlashIntervalMs = 500;
+unsigned long lastDistanceFlashAt = 0;
+bool distanceLedsOn = false;
+bool distanceWarningActive = false;
 
 // for volume controls
 int currentVol = 0;
@@ -111,16 +135,7 @@ float proxData(){
 
     if (distance > distanceThreshold) {  //anything greater than 40cm makes led flash
       int rate = map((int)distance, 40, 200, 500, 10);  // from range of 40cm-200cm, respectively flash at a rate of 500ms-10ms intervals
-      rate = constrain(rate, 10, 500);
-
-      digitalWrite(led1, LOW);
-      digitalWrite(led2, LOW);
-      delay(rate);
-      digitalWrite(led1, HIGH);
-      digitalWrite(led2, HIGH);
-      delay(rate);
-      digitalWrite(led1, LOW);
-      digitalWrite(led2, LOW);
+      distanceFlashIntervalMs = constrain(rate, 10, 500);
     }
 
     Serial.print("Distance: ");
@@ -132,40 +147,129 @@ float proxData(){
   return -1.0;
 }
 
-const char* imuData(){
-  if (!IMU.accelerationAvailable()) {
-    return "No IMU data";
+void updateDistanceIndicator() {
+  const bool warningActive =
+    lastDistanceCm >= 0.0f && lastDistanceCm > distanceThreshold;
+
+  if (!warningActive) {
+    if (distanceWarningActive) {
+      distanceLedsOn = false;
+      digitalWrite(led1, LOW);
+      digitalWrite(led2, LOW);
+    }
+    distanceWarningActive = false;
+    return;
   }
 
-  IMU.readAcceleration(x, y, z);
-  
+  distanceWarningActive = true;
+  const unsigned long now = millis();
+  if (now - lastDistanceFlashAt >= distanceFlashIntervalMs) {
+    lastDistanceFlashAt = now;
+    distanceLedsOn = !distanceLedsOn;
+    digitalWrite(led1, distanceLedsOn ? HIGH : LOW);
+    digitalWrite(led2, distanceLedsOn ? HIGH : LOW);
+  }
+}
 
+float calculateTiltDegrees() {
+  if (!hasAccelerationSample) {
+    return -1.0f;
+  }
+
+  return atan2f(
+    sqrtf(x * x + z * z),
+    -y
+  ) * 180.0f / PI;
+}
+
+const char* calculateTiltStatus() {
   // The former -Y "Too forward" pose is now level; Z measures forward/back tilt.
-  const char* status = "Level";
   if (z > plusThreshold) {
-    status = "Too backward";
+    tiltWarningActive = true;
+    return "Too forward";
   } else if (z < minusThreshold) {
-    status = "Too forward";
+    tiltWarningActive = true;
+    return "Too backward";
   } else if (x < minusThreshold) {
-    status = "Too right";
+    tiltWarningActive = true;
+    return "Too right";
   } else if (x > plusThreshold) {
-    status = "Too left";
+    tiltWarningActive = true;
+    return "Too left";
   } else if (y > minusThreshold) {
-    status = "Too backward";
+    tiltWarningActive = true;
+    return "Too backward";
   }
 
-  if (z > plusThreshold || z < minusThreshold ||
-      x < minusThreshold || x > plusThreshold ||
-      y > minusThreshold) {
-    Serial.println(status);
-    digitalWrite(led3, HIGH);
-    digitalWrite(led4, HIGH);
-    delay(10);
-    digitalWrite(led3, LOW);
-    digitalWrite(led4, LOW);
+  tiltWarningActive = false;
+  return "Level";
+}
+
+bool fallDetect() {
+  const unsigned long now = millis();
+
+  if (IMU.gyroscopeAvailable()) {
+    float gyroX, gyroY, gyroZ;
+    IMU.readGyroscope(gyroX, gyroY, gyroZ);
+    const float rotationMagnitude = sqrtf(
+      gyroX * gyroX + gyroY * gyroY + gyroZ * gyroZ
+    );
+    if (rotationMagnitude >= rotationThresholdDps) {
+      highRotationAt = now;
+      highRotationRecently = true;
+    }
   }
 
-  return status;
+  if (IMU.accelerationAvailable()) {
+    IMU.readAcceleration(x, y, z);
+    hasAccelerationSample = true;
+    tiltDegrees = calculateTiltDegrees();
+    tiltStatus = calculateTiltStatus();
+
+    const float accelerationMagnitude = sqrtf(x * x + y * y + z * z);
+    if (tiltDegrees > fallTiltThresholdDegrees) {
+      fallDetectedUntil = now + fallAlertDurationMs;
+      freeFallInProgress = false;
+    } else if (accelerationMagnitude < freeFallThresholdG) {
+      if (!freeFallInProgress) {
+        freeFallStartedAt = now;
+        freeFallInProgress = true;
+      }
+    } else if (
+      accelerationMagnitude >= impactThresholdG &&
+      ((freeFallInProgress &&
+        now - freeFallStartedAt <= fallSequenceWindowMs) ||
+       (highRotationRecently &&
+        now - highRotationAt <= rotationWindowMs))
+    ) {
+      fallDetectedUntil = now + fallAlertDurationMs;
+      freeFallInProgress = false;
+    }
+  }
+
+  if (freeFallInProgress &&
+      now - freeFallStartedAt > fallSequenceWindowMs) {
+    freeFallInProgress = false;
+  }
+  if (highRotationRecently &&
+      now - highRotationAt > rotationWindowMs) {
+    highRotationRecently = false;
+  }
+
+  return (long)(fallDetectedUntil - now) > 0;
+}
+
+void resetFallDetection() {
+  hasAccelerationSample = false;
+  freeFallInProgress = false;
+  highRotationRecently = false;
+  tiltWarningActive = false;
+  tiltDegrees = -1.0f;
+  freeFallStartedAt = 0;
+  highRotationAt = 0;
+  fallDetectedUntil = 0;
+  tiltStatus = "No IMU data";
+  fallDetected = false;
 }
 
 // ----------------------------
@@ -300,7 +404,7 @@ bool startBLE() {
   
 
   telemetryCharacteristic.writeValue(
-    "{\"distance_cm\":-1,\"average_cm\":-1,\"tilt_status\":\"No IMU data\",\"over_count\":0}"
+    "{\"distance_cm\":-1,\"average_cm\":-1,\"tilt_status\":\"No IMU data\",\"tilt_degrees\":-1,\"fall_detected\":false,\"over_count\":0}"
   );
 
   BLE.advertise();
@@ -329,6 +433,7 @@ bool activateSystem() {
     return false;
   }
 
+  resetFallDetection();
   imuActive = true;
 
   if (!startBLE()) {
@@ -423,6 +528,8 @@ void loop() {
 
   //BLE processing
   BLE.poll();
+  fallDetected = fallDetect();
+  updateDistanceIndicator();
 
   // Check for commands from the mobile app
   if (commandCharacteristic.written()) {
@@ -466,8 +573,8 @@ void loop() {
 
     lastTelemetryTime = millis();
 
-    const char* tiltStatus = imuData();
     float distance = proxData();
+    lastDistanceCm = distance;
 
     if (distance >= 0.0) {
       distanceSumCm += distance;
@@ -482,15 +589,26 @@ void loop() {
       ? distanceSumCm / distanceSampleCount
       : -1.0;
 
-    char payload[128];
+    if (tiltWarningActive) {
+      Serial.println(tiltStatus);
+      digitalWrite(led3, HIGH);
+      digitalWrite(led4, HIGH);
+      delay(10);
+      digitalWrite(led3, LOW);
+      digitalWrite(led4, LOW);
+    }
+
+    char payload[192];
 
     snprintf(
       payload,
       sizeof(payload),
-      "{\"distance_cm\":%.1f,\"average_cm\":%.1f,\"tilt_status\":\"%s\",\"over_count\":%lu}",
+      "{\"distance_cm\":%.1f,\"average_cm\":%.1f,\"tilt_status\":\"%s\",\"tilt_degrees\":%.1f,\"fall_detected\":%s,\"over_count\":%lu}",
       distance,
       averageDistanceCm,
       tiltStatus,
+      tiltDegrees,
+      fallDetected ? "true" : "false",
       distanceOverCount
     );
 
