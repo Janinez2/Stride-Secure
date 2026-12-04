@@ -6,6 +6,7 @@ import {
   connectToArduino,
   disconnectFromArduino,
   sendCommand,
+  sendStandardDeviation,
   sendThreshold,
   isBluetoothSupported,
   type Telemetry,
@@ -33,6 +34,10 @@ function App() {
   const [commandBusy, setCommandBusy] = useState(false);
   const [thresholdInput, setThresholdInput] = useState("40");
   const [thresholdBusy, setThresholdBusy] = useState(false);
+  const [standardDeviationInput, setStandardDeviationInput] =
+    useState("15");
+  const [standardDeviationBusy, setStandardDeviationBusy] =
+    useState(false);
 
   // Connect to Arduino.
   const handleConnect = async () => {
@@ -130,6 +135,38 @@ function App() {
       );
     } finally {
       setThresholdBusy(false);
+    }
+  };
+
+  const handleStandardDeviationSubmit = async (
+    event: FormEvent<HTMLFormElement>
+  ) => {
+    event.preventDefault();
+
+    const standardDeviation = Number(standardDeviationInput);
+    if (
+      !Number.isFinite(standardDeviation) ||
+      standardDeviation < 0
+    ) {
+      setStatus("Enter a valid non-negative standard deviation.");
+      return;
+    }
+
+    try {
+      setStandardDeviationBusy(true);
+      await sendStandardDeviation(standardDeviation);
+      setStatus(
+        `Distance standard deviation set to ${standardDeviation} cm`
+      );
+    } catch (error) {
+      console.error(error);
+      setStatus(
+        error instanceof Error
+          ? error.message
+          : "Failed to send standard deviation"
+      );
+    } finally {
+      setStandardDeviationBusy(false);
     }
   };
 
@@ -283,7 +320,8 @@ function App() {
           </div>
 
           <p className="description">
-            Set the distance in centimeters at which the device responds.
+            The distance indicator flashes when the measured distance
+            exceeds the threshold plus the standard deviation.
           </p>
 
           <form
@@ -311,6 +349,37 @@ function App() {
                 disabled={!connected || thresholdBusy}
               >
                 {thresholdBusy ? "Sending..." : "Set Threshold"}
+              </button>
+            </div>
+          </form>
+
+          <form
+            className="threshold-form"
+            onSubmit={handleStandardDeviationSubmit}
+          >
+            <label htmlFor="distance-standard-deviation">
+              Standard deviation (cm)
+            </label>
+            <div className="threshold-controls">
+              <input
+                id="distance-standard-deviation"
+                type="number"
+                min="0"
+                step="any"
+                value={standardDeviationInput}
+                onChange={(event) =>
+                  setStandardDeviationInput(event.target.value)
+                }
+                required
+              />
+              <button
+                className="primary-button"
+                type="submit"
+                disabled={!connected || standardDeviationBusy}
+              >
+                {standardDeviationBusy
+                  ? "Sending..."
+                  : "Set Standard Deviation"}
               </button>
             </div>
           </form>

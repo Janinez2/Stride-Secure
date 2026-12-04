@@ -35,3 +35,32 @@ Work Done:
 Objective: data validation and analytics updates
 
 Work Done: added csv export function, tested imu data for fall detection function. 
+
+## Nov 29th
+Objective: make Mock Presentation slides
+
+Work Done: added bullets to software slides and 
+
+## Dec 1st
+Objective: program the pcbs
+
+Works Done:
+debugged the pcb found ou tht en pin is floating, it shouldn't be. 
+- need to add walking speed average and current
+- adjust threshold stuff for proper walker use and standard deviation
+- on/off button tentative (test pls)
+- speaker (test pls)
+
+- solder and test lock out after mock demo
+
+
+future work:
+- add reset button
+- wire en pin, IO0 pin and double check thr programming pins
+- add on off status light
+- add programming light?
+
+## Dec 2th
+objective: add button on off stuff and add volume led controls change the 
+
+Works Done: 

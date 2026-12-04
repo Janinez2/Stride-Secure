@@ -90,7 +90,8 @@ unsigned long lastTelemetryTime = 0;
 float distanceSumCm = 0.0;
 unsigned long distanceSampleCount = 0;
 unsigned long distanceOverCount = 0;
-float distanceThreshold = 40;
+float distanceThreshold = 25;
+float distancestd = 15;
 
 // ----------------------------
 // Sensor readings
@@ -147,7 +148,9 @@ void updateDistanceSensor() {
 
 void updateDistanceIndicator() {
   const unsigned long now = millis();
-  if (latestDistanceCm <= distanceThreshold) {
+  const float alertThresholdCm = distanceThreshold + distancestd;
+  if (latestDistanceCm < 0.0 ||
+      latestDistanceCm <= alertThresholdCm) {
     distanceLedOn = false;
     digitalWrite(distPin, LOW);
     return;
@@ -284,6 +287,23 @@ void setDistanceThreshold(String value){
   distanceThreshold = value.toFloat();
 }
 
+void setStandardDeviation(String value){
+  value.trim();
+  if (value.length() == 0){return;}
+
+  char* end;
+  const float standardDeviation = strtof(value.c_str(), &end);
+  if (end == value.c_str() ||
+      *end != '\0' ||
+      !isfinite(standardDeviation) ||
+      standardDeviation < 0.0) {
+    Serial.println("Invalid distance standard deviation");
+    return;
+  }
+
+  distancestd = standardDeviation;
+}
+
 // ----------------------------
 // Setup
 // ----------------------------
@@ -357,7 +377,11 @@ void loop() {
   // Check for threshold adjustments from the mobile app
   if (thresholdCharacteristic.written()){
     String value = thresholdCharacteristic.value();
-    setDistanceThreshold(value);
+    if (value.startsWith("STD:")) {
+      setStandardDeviation(value.substring(4));
+    } else {
+      setDistanceThreshold(value);
+    }
   }
 
   // Send sensor data every 500 ms

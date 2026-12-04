@@ -157,6 +157,23 @@ export async function sendThreshold(
   );
 }
 
+// Send the distance standard deviation to Arduino in centimeters.
+export async function sendStandardDeviation(
+  standardDeviation: number
+): Promise<void> {
+  if (!thresholdCharacteristic) {
+    throw new Error("Arduino is not connected.");
+  }
+
+  const encoded = new TextEncoder().encode(
+    `STD:${standardDeviation}`
+  );
+
+  await thresholdCharacteristic.writeValueWithResponse(
+    encoded
+  );
+}
+
 // Disconnect from Arduino.
 export function disconnectFromArduino(): void {
   if (device?.gatt?.connected) {
