@@ -19,6 +19,8 @@ export interface Telemetry {
   distance_cm: number;
   average_cm: number;
   tilt_status: string;
+  tilt_degrees: number;
+  fall_detected: boolean;
   over_count: number;
 }
 
@@ -55,6 +57,8 @@ function handleTelemetry(event: Event): void {
       typeof data.distance_cm !== "number" ||
       typeof data.average_cm !== "number" ||
       typeof data.tilt_status !== "string" ||
+      typeof data.tilt_degrees !== "number" ||
+      typeof data.fall_detected !== "boolean" ||
       typeof data.over_count !== "number"
     ) {
       throw new Error("Invalid telemetry format.");

@@ -203,7 +203,7 @@ button:not(:disabled):hover {
 }
 
 .threshold-controls input:focus {
-  outline: 2px solid #8bb9df;
+  outline: 2px solid #244563;
   outline-offset: 1px;
 }
 
@@ -239,6 +239,16 @@ button:not(:disabled):hover {
 
 .tilt-status-card {
   grid-column: 1 / -1;
+}
+
+.fall-active {
+  background: #fceaea;
+  color: #a63232;
+}
+
+.fall-active .sensor-label,
+.fall-active .sensor-value {
+  color: #a63232;
 }
 
 .sensor-label {

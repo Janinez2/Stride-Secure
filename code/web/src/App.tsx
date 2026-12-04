@@ -364,6 +364,42 @@ function App() {
                 {telemetry?.tilt_status ?? "--"}
               </div>
             </div>
+
+            <div className="sensor-card">
+              <span className="sensor-label">
+                Tilt Angle
+              </span>
+
+              <div className="sensor-value">
+                {telemetry?.tilt_degrees === undefined
+                  ? "--"
+                  : telemetry.tilt_degrees < 0
+                    ? "N/A"
+                    : telemetry.tilt_degrees.toFixed(1)}
+              </div>
+
+              <span className="sensor-unit">degrees</span>
+            </div>
+
+            <div
+              className={`sensor-card fall-status-card ${
+                telemetry?.fall_detected ? "fall-active" : ""
+              }`}
+              role="status"
+              aria-live="polite"
+            >
+              <span className="sensor-label">
+                Fall Detection
+              </span>
+
+              <div className="sensor-value">
+                {telemetry
+                  ? telemetry.fall_detected
+                    ? "Fall detected"
+                    : "No fall detected"
+                  : "--"}
+              </div>
+            </div>
           </div>
 
           <div className="updated">
