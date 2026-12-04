@@ -140,19 +140,23 @@ const char* imuData(){
   IMU.readAcceleration(x, y, z);
   
 
+  // The former -Y "Too forward" pose is now level; Z measures forward/back tilt.
   const char* status = "Level";
-  if (y > plusThreshold) {
+  if (z > plusThreshold) {
     status = "Too backward";
-  } else if (y < minusThreshold) {
+  } else if (z < minusThreshold) {
     status = "Too forward";
   } else if (x < minusThreshold) {
     status = "Too right";
   } else if (x > plusThreshold) {
     status = "Too left";
+  } else if (y > minusThreshold) {
+    status = "Too backward";
   }
 
-  if (y > plusThreshold || y < minusThreshold ||
-      x < minusThreshold || x > plusThreshold) {
+  if (z > plusThreshold || z < minusThreshold ||
+      x < minusThreshold || x > plusThreshold ||
+      y > minusThreshold) {
     Serial.println(status);
     digitalWrite(led3, HIGH);
     digitalWrite(led4, HIGH);
@@ -190,7 +194,7 @@ void setThreshold(String value){
   distanceThreshold = value.toFloat();
 }
 
-bool buttonPressed(int pin, ButtonState &button) {
+bool buttonChanged(int pin, ButtonState &button) {
   bool reading = digitalRead(pin);
 
   if (reading != button.lastReading) {
@@ -201,11 +205,7 @@ bool buttonPressed(int pin, ButtonState &button) {
   if (millis() - button.lastChange >= debounceTime) {
     if (reading != button.stableState) {
       button.stableState = reading;
-
-      // Trigger once when button is pressed
-      if (button.stableState == LOW) {
-        return true;
-      }
+      return true;
     }
   }
 
@@ -218,7 +218,7 @@ void setVolume(){
     digitalWrite(led1, LOW);
     delay(2);
     digitalWrite(led1, HIGH);
-    delay(100);
+    delay(200);
     digitalWrite(led1, LOW);
   }
   else if(currentVol == 2){
@@ -227,7 +227,7 @@ void setVolume(){
     delay(2);
     digitalWrite(led1, HIGH);
     digitalWrite(led2, HIGH);
-    delay(100);
+    delay(200);
     digitalWrite(led1, LOW);
     digitalWrite(led2, LOW);
   }
@@ -239,7 +239,7 @@ void setVolume(){
     digitalWrite(led1, HIGH);
     digitalWrite(led2, HIGH);
     digitalWrite(led3, HIGH);
-    delay(100);
+    delay(200);
     digitalWrite(led1, LOW);
     digitalWrite(led2, LOW);
     digitalWrite(led3, LOW);
@@ -254,7 +254,7 @@ void setVolume(){
     digitalWrite(led2, HIGH);
     digitalWrite(led3, HIGH);
     digitalWrite(led4, HIGH);
-    delay(100);
+    delay(200);
     digitalWrite(led1, LOW);
     digitalWrite(led2, LOW);
     digitalWrite(led3, LOW);
@@ -313,6 +313,7 @@ bool startBLE() {
 
 void stopBLE() {
   BLE.end();
+  serviceConfigured = false;
   bleActive = false;
 
   Serial.println("BLE stopped");
@@ -439,7 +440,7 @@ void loop() {
   // Volume / threshold buttons
   // ----------------------------
 
-  if (buttonPressed(volUpButton, upButton)) {
+  if (buttonChanged(volUpButton, upButton)) {
     currentVol ++;
 
     if (currentVol > maxVol){
@@ -449,7 +450,7 @@ void loop() {
     setVolume();
   }
 
-  if (buttonPressed(volDownButton, downButton)) {
+  if (buttonChanged(volDownButton, downButton)) {
     currentVol --;
 
     if (currentVol < minVol){
