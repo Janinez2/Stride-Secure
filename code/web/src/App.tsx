@@ -411,7 +411,7 @@ function App() {
               </div>
             </div>
 
-            <div className="sensor-card tilt-status-card">
+            <div className="sensor-card">
               <span className="sensor-label">
                 Tilt Status
               </span>
