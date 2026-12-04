@@ -1,7 +1,7 @@
 
 // src/App.tsx
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import {
   connectToArduino,
   disconnectFromArduino,
@@ -13,6 +13,24 @@ import {
 } from "./ble";
 
 import "./App.css";
+
+type TelemetryRecord = Telemetry & {
+  timestamp_utc: string;
+};
+
+const csvColumns: (keyof TelemetryRecord)[] = [
+  "timestamp_utc",
+  "distance_cm",
+  "average_cm",
+  "tilt_status",
+  "tilt_degrees",
+  "fall_detected",
+  "over_count",
+];
+
+function escapeCsvField(value: string | number | boolean): string {
+  return `"${String(value).replace(/"/g, '""')}"`;
+}
 
 function App() {
   const [connected, setConnected] = useState(false);
@@ -26,12 +44,58 @@ function App() {
   const [telemetry, setTelemetry] =
     useState<Telemetry | null>(null);
 
+  const telemetryHistory = useRef<TelemetryRecord[]>([]);
+  const [recordedCount, setRecordedCount] = useState(0);
+
   const [lastUpdated, setLastUpdated] =
     useState<string>("--");
 
   const [commandBusy, setCommandBusy] = useState(false);
   const [thresholdInput, setThresholdInput] = useState("40");
   const [thresholdBusy, setThresholdBusy] = useState(false);
+
+  const recordTelemetry = (data: Telemetry) => {
+    const receivedAt = new Date();
+    setTelemetry(data);
+    setLastUpdated(receivedAt.toLocaleTimeString());
+    telemetryHistory.current.push({
+      timestamp_utc: receivedAt.toISOString(),
+      ...data,
+    });
+    setRecordedCount(telemetryHistory.current.length);
+  };
+
+  const exportCsv = () => {
+    if (telemetryHistory.current.length === 0) return;
+
+    const rows = telemetryHistory.current.map((record) =>
+      csvColumns
+        .map((column) => escapeCsvField(record[column]))
+        .join(",")
+    );
+    const csv = [
+      csvColumns.map(escapeCsvField).join(","),
+      ...rows,
+    ].join("\r\n");
+    const blob = new Blob(["\uFEFF", csv], {
+      type: "text/csv;charset=utf-8",
+    });
+    const downloadUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = downloadUrl;
+    link.download = `stride-secure-${new Date()
+      .toISOString()
+      .replace(/[:.]/g, "-")}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+  };
+
+  const clearTelemetryHistory = () => {
+    telemetryHistory.current = [];
+    setRecordedCount(0);
+  };
 
   // Connect to Arduino.
   const handleConnect = async () => {
@@ -40,12 +104,7 @@ function App() {
       setStatus("Connecting...");
 
       const name = await connectToArduino(
-        (data) => {
-          setTelemetry(data);
-          setLastUpdated(
-            new Date().toLocaleTimeString()
-          );
-        },
+        recordTelemetry,
         () => {
           setConnected(false);
           setTelemetry(null);
@@ -75,10 +134,7 @@ function App() {
       setConnecting(true);
       setStatus("Reconnecting...");
 
-      await reconnectToArduino((data) => {
-        setTelemetry(data);
-        setLastUpdated(new Date().toLocaleTimeString());
-      });
+      await reconnectToArduino(recordTelemetry);
 
       setConnected(true);
       setStatus("Connected");
@@ -404,6 +460,32 @@ function App() {
 
           <div className="updated">
             Last updated: {lastUpdated}
+          </div>
+
+          <div className="csv-export">
+            <div>
+              <strong>{recordedCount}</strong>
+              <span>
+                {" "}
+                readings collected in this tab
+              </span>
+            </div>
+            <div className="csv-actions">
+              <button
+                className="secondary-button"
+                onClick={clearTelemetryHistory}
+                disabled={recordedCount === 0}
+              >
+                Clear Data
+              </button>
+              <button
+                className="primary-button"
+                onClick={exportCsv}
+                disabled={recordedCount === 0}
+              >
+                Export CSV
+              </button>
+            </div>
           </div>
         </section>
       </main>
