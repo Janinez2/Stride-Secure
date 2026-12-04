@@ -85,9 +85,9 @@ unsigned long lastTelemetryTime = 0;
 // Running distance statistics for valid sensor readings.
 float distanceSumCm = 0.0;
 unsigned long distanceSampleCount = 0;
-unsigned long distanceOverCount = 0;
-float distanceThreshold = 25;
-float distancestd = 15;
+unsigned long distanceOutOfRangeCount = 0;
+float targetDistanceCm = 25.0f;
+float distanceStdDevCm = 15.0f;
 float lastDistanceCm = -1.0f;
 unsigned long distanceFlashIntervalMs = 500;
 unsigned long lastDistanceFlashAt = 0;
@@ -109,6 +109,19 @@ ButtonState upButton;
 ButtonState downButton;
 
 const unsigned long debounceTime = 30;
+
+float minimumDistanceCm() {
+  return fmaxf(0.0f, targetDistanceCm - distanceStdDevCm);
+}
+
+float maximumDistanceCm() {
+  return targetDistanceCm + distanceStdDevCm;
+}
+
+bool isDistanceOutOfRange(float distance) {
+  return distance < minimumDistanceCm() ||
+    distance > maximumDistanceCm();
+}
 
 
 
@@ -133,7 +146,7 @@ float proxData(){
     // Speed of sound: approximately 0.0343 cm/us.
     float distance = duration * 0.0343 / 2.0;
 
-    if (distance > distanceThreshold) {  //anything greater than 40cm makes led flash
+    if (isDistanceOutOfRange(distance)) {
       int rate = map((int)distance, 40, 200, 500, 10);  // from range of 40cm-200cm, respectively flash at a rate of 500ms-10ms intervals
       distanceFlashIntervalMs = constrain(rate, 10, 500);
     }
@@ -149,7 +162,7 @@ float proxData(){
 
 void updateDistanceIndicator() {
   const bool warningActive =
-    lastDistanceCm >= 0.0f && lastDistanceCm > distanceThreshold;
+    lastDistanceCm >= 0.0f && isDistanceOutOfRange(lastDistanceCm);
 
   if (!warningActive) {
     if (distanceWarningActive) {
@@ -292,10 +305,45 @@ void handleCommand(String command) {
     }
 }
 
-void setThreshold(String value){
-  if (value.length() == 0){ return;}
+bool parseNonNegativeDistance(String value, float& distance) {
+  value.trim();
+  if (value.length() == 0) {
+    return false;
+  }
 
-  distanceThreshold = value.toFloat();
+  const char* start = value.c_str();
+  char* end = nullptr;
+  distance = strtof(start, &end);
+
+  return end != start &&
+    *end == '\0' &&
+    isfinite(distance) &&
+    distance >= 0.0f;
+}
+
+void setDistanceSettings(String value) {
+  const int separator = value.indexOf(',');
+  if (separator <= 0 || separator >= value.length() - 1) {
+    Serial.println("Invalid distance settings; expected target,standard deviation.");
+    return;
+  }
+
+  float target = 0.0f;
+  float standardDeviation = 0.0f;
+  if (!parseNonNegativeDistance(value.substring(0, separator), target) ||
+      !parseNonNegativeDistance(value.substring(separator + 1), standardDeviation) ||
+      !isfinite(target + standardDeviation)) {
+    Serial.println("Distance and standard deviation must be non-negative finite values.");
+    return;
+  }
+
+  targetDistanceCm = target;
+  distanceStdDevCm = standardDeviation;
+  Serial.print("Allowed distance range: ");
+  Serial.print(minimumDistanceCm());
+  Serial.print(" to ");
+  Serial.print(maximumDistanceCm());
+  Serial.println(" cm");
 }
 
 bool buttonChanged(int pin, ButtonState &button) {
@@ -404,7 +452,7 @@ bool startBLE() {
   
 
   telemetryCharacteristic.writeValue(
-    "{\"distance_cm\":-1,\"average_cm\":-1,\"tilt_status\":\"No IMU data\",\"tilt_degrees\":-1,\"fall_detected\":false,\"over_count\":0}"
+    "{\"distance_cm\":-1,\"average_cm\":-1,\"tilt_status\":\"No IMU data\",\"tilt_degrees\":-1,\"fall_detected\":false,\"out_of_range_count\":0}"
   );
 
   BLE.advertise();
@@ -540,7 +588,7 @@ void loop() {
   // Check for threshold adjustments from the mobile app
   if (thresholdCharacteristic.written()){
     String value = thresholdCharacteristic.value();
-    setThreshold(value);
+    setDistanceSettings(value);
   }
 
   // ----------------------------
@@ -580,8 +628,8 @@ void loop() {
       distanceSumCm += distance;
       distanceSampleCount++;
 
-      if (distance > 40.0) {
-        distanceOverCount++;
+      if (isDistanceOutOfRange(distance)) {
+        distanceOutOfRangeCount++;
       }
     }
 
@@ -603,13 +651,13 @@ void loop() {
     snprintf(
       payload,
       sizeof(payload),
-      "{\"distance_cm\":%.1f,\"average_cm\":%.1f,\"tilt_status\":\"%s\",\"tilt_degrees\":%.1f,\"fall_detected\":%s,\"over_count\":%lu}",
+      "{\"distance_cm\":%.1f,\"average_cm\":%.1f,\"tilt_status\":\"%s\",\"tilt_degrees\":%.1f,\"fall_detected\":%s,\"out_of_range_count\":%lu}",
       distance,
       averageDistanceCm,
       tiltStatus,
       tiltDegrees,
       fallDetected ? "true" : "false",
-      distanceOverCount
+      distanceOutOfRangeCount
     );
 
     if (bleActive && BLE.connected()) {

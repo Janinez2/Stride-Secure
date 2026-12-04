@@ -21,7 +21,7 @@ export interface Telemetry {
   tilt_status: string;
   tilt_degrees: number;
   fall_detected: boolean;
-  over_count: number;
+  out_of_range_count: number;
 }
 
 let device: BluetoothDevice | null = null;
@@ -59,7 +59,7 @@ function handleTelemetry(event: Event): void {
       typeof data.tilt_status !== "string" ||
       typeof data.tilt_degrees !== "number" ||
       typeof data.fall_detected !== "boolean" ||
-      typeof data.over_count !== "number"
+      typeof data.out_of_range_count !== "number"
     ) {
       throw new Error("Invalid telemetry format.");
     }
@@ -172,15 +172,18 @@ export async function sendCommand(
   );
 }
 
-// Send a distance threshold to Arduino in centimeters.
-export async function sendThreshold(
-  threshold: number
+// Send the target distance and allowed standard deviation in centimeters.
+export async function sendDistanceSettings(
+  targetDistance: number,
+  standardDeviation: number
 ): Promise<void> {
   if (!thresholdCharacteristic) {
     throw new Error("Arduino is not connected.");
   }
 
-  const encoded = new TextEncoder().encode(String(threshold));
+  const encoded = new TextEncoder().encode(
+    `${targetDistance},${standardDeviation}`
+  );
 
   await thresholdCharacteristic.writeValueWithResponse(
     encoded

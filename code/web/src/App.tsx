@@ -7,7 +7,7 @@ import {
   disconnectFromArduino,
   reconnectToArduino,
   sendCommand,
-  sendThreshold,
+  sendDistanceSettings,
   isBluetoothSupported,
   type Telemetry,
 } from "./ble";
@@ -25,7 +25,7 @@ const csvColumns: (keyof TelemetryRecord)[] = [
   "tilt_status",
   "tilt_degrees",
   "fall_detected",
-  "over_count",
+  "out_of_range_count",
 ];
 
 function escapeCsvField(value: string | number | boolean): string {
@@ -51,8 +51,11 @@ function App() {
     useState<string>("--");
 
   const [commandBusy, setCommandBusy] = useState(false);
-  const [thresholdInput, setThresholdInput] = useState("40");
-  const [thresholdBusy, setThresholdBusy] = useState(false);
+  const [targetDistanceInput, setTargetDistanceInput] = useState("25");
+  const [standardDeviationInput, setStandardDeviationInput] =
+    useState("15");
+  const [distanceSettingsBusy, setDistanceSettingsBusy] =
+    useState(false);
 
   const recordTelemetry = (data: Telemetry) => {
     const receivedAt = new Date();
@@ -183,30 +186,44 @@ function App() {
     }
   };
 
-  const handleThresholdSubmit = async (
+  const handleDistanceSettingsSubmit = async (
     event: FormEvent<HTMLFormElement>
   ) => {
     event.preventDefault();
 
-    const threshold = Number(thresholdInput);
-    if (!Number.isFinite(threshold) || threshold < 0) {
-      setStatus("Enter a valid non-negative threshold.");
+    const targetDistance = Number(targetDistanceInput);
+    const standardDeviation = Number(standardDeviationInput);
+    const maximumDistance = targetDistance + standardDeviation;
+    if (
+      !Number.isFinite(targetDistance) ||
+      !Number.isFinite(standardDeviation) ||
+      !Number.isFinite(maximumDistance) ||
+      targetDistance < 0 ||
+      standardDeviation < 0
+    ) {
+      setStatus("Distance and standard deviation must be non-negative.");
       return;
     }
 
     try {
-      setThresholdBusy(true);
-      await sendThreshold(threshold);
-      setStatus(`Distance threshold set to ${threshold} cm`);
+      setDistanceSettingsBusy(true);
+      await sendDistanceSettings(targetDistance, standardDeviation);
+      const minimumDistance = Math.max(
+        0,
+        targetDistance - standardDeviation
+      );
+      setStatus(
+        `Allowed distance range set to ${minimumDistance} to ${maximumDistance} cm`
+      );
     } catch (error) {
       console.error(error);
       setStatus(
         error instanceof Error
           ? error.message
-          : "Failed to send threshold"
+          : "Failed to send distance settings"
       );
     } finally {
-      setThresholdBusy(false);
+      setDistanceSettingsBusy(false);
     }
   };
 
@@ -319,41 +336,58 @@ function App() {
           </div>
         </section>
 
-        {/* Distance Threshold */}
+        {/* Distance Target and Allowed Range */}
         <section className="card">
           <div className="section-heading">
-            <h2>Distance Threshold</h2>
+            <h2>Distance Target & Range</h2>
           </div>
 
           <p className="description">
-            Set the distance in centimeters at which the device responds.
+            Set your target distance and the allowed variation around it.
+            The lower end of the range cannot be less than 0 cm.
           </p>
 
           <form
             className="threshold-form"
-            onSubmit={handleThresholdSubmit}
+            onSubmit={handleDistanceSettingsSubmit}
           >
-            <label htmlFor="distance-threshold">
-              Threshold (cm)
-            </label>
-            <div className="threshold-controls">
-              <input
-                id="distance-threshold"
-                type="number"
-                min="0"
-                step="any"
-                value={thresholdInput}
-                onChange={(event) =>
-                  setThresholdInput(event.target.value)
-                }
-                required
-              />
+            <div className="distance-settings-controls">
+              <label className="distance-setting-field">
+                Target distance (cm)
+                <input
+                  id="target-distance"
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={targetDistanceInput}
+                  onChange={(event) =>
+                    setTargetDistanceInput(event.target.value)
+                  }
+                  required
+                />
+              </label>
+              <label className="distance-setting-field">
+                Standard deviation (cm)
+                <input
+                  id="distance-standard-deviation"
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={standardDeviationInput}
+                  onChange={(event) =>
+                    setStandardDeviationInput(event.target.value)
+                  }
+                  required
+                />
+              </label>
               <button
                 className="primary-button"
                 type="submit"
-                disabled={!connected || thresholdBusy}
+                disabled={!connected || distanceSettingsBusy}
               >
-                {thresholdBusy ? "Sending..." : "Set Threshold"}
+                {distanceSettingsBusy
+                  ? "Saving..."
+                  : "Set Distance Range"}
               </button>
             </div>
           </form>
@@ -403,11 +437,11 @@ function App() {
 
             <div className="sensor-card">
               <span className="sensor-label">
-                Distance Past Threshold Count
+                Out-of-Range Count
               </span>
 
               <div className="sensor-value">
-                {telemetry?.over_count ?? "--"}
+                {telemetry?.out_of_range_count ?? "--"}
               </div>
             </div>
 
